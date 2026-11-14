@@ -2,7 +2,7 @@
 # # Reproduction notebook
 # **A training-free large language model framework for multidimensional analysis of tourism reviews**
 #
-# This notebook regenerates every table (1–11, A1–A12) and figure (3–8) of the paper from the anonymised files in
+# This notebook regenerates every table (1–11, A1–A14) and figure (3–8) of the paper from the anonymised files in
 # `data/`. It makes **no API calls** and needs no review text.
 #
 # Main analysis: Gemini 2.5 Flash on the full review text, temperature 0, seed 42,
@@ -795,6 +795,93 @@ TABLES['R3_corrected_jeffreys'] = pd.DataFrame(rows).round(3)
 TABLES['R3_site_corrected'] = pd.DataFrame(rows_site).round(2)
 TABLES['R3_FOR_by_site'] = pd.DataFrame(rows_for).round(2)
 TABLES['R3_A11_jeffreys_check'] = A.round(3)
+
+# (c3) round 4: reference sample by period, problems and dissatisfaction, Bahia Palace rates with Wilson intervals, effect sizes
+rng = RNG(); OUT4 = {}
+def wilson_ci(k, n, z=1.96):
+    if n == 0: return (np.nan, np.nan)
+    p = k / n; d = 1 + z * z / n; c = (p + z * z / (2 * n)) / d; h = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return c - h, c + h
+# ---------------- (3) reference sample by period, sentiment kappa by period ----------------
+per = META.loc[hr.index, 'period'].values; st = META.loc[hr.index, 'star_label'].values
+grp = {'2004-2019': per == '2004-2019', '2020-2026': per != '2004-2019', '2024-2025': per == '2024-2025', '2021-2026': np.isin(per, ['2021-2023', '2024-2025', '2026 (partial)'])}
+rows = []
+for p in PERIODS:
+    m = per == p
+    rows.append({'period': p, 'n_ref': int(m.sum()), **{f'n_{s}': int((m & (st == s)).sum()) for s in LAB}})
+OUT4['R4_ref_by_period'] = pd.DataFrame(rows)
+rows = []
+for name, m in grp.items():
+    idx = np.where(m)[0]; r = {'group': name, 'n': len(idx)}
+    for ref in ['A1', 'A2']:
+        y = hr[f'{ref}_sentiment'].values[idx]; p = L['sentiment'].astype(str).values[idx]
+        k = cohen_kappa_score(y, p); bs = []
+        for _ in range(2000):
+            j = rng.choice(len(idx), len(idx));
+            bs.append(cohen_kappa_score(y[j], p[j]))
+        lo, hi = np.nanpercentile(bs, [2.5, 97.5])
+        r.update({f'kappa_{ref}': k, f'lo_{ref}': lo, f'hi_{ref}': hi, f'acc_{ref}': (y == p).mean()})
+    rows.append(r)
+OUT4['R4_kappa_by_period'] = pd.DataFrame(rows)
+# ---------------- (4) problems vs dissatisfaction (corpus, run 1) ----------------
+C = META.loc[COMMON]
+stars = C['stars'].astype(float).values; starneg = (C['star_label'] == 'Negative').values
+llmneg = (C['llm_sentiment'].astype(str) == 'Negative').values
+rows = [{'problem': 'All reviews', 'n': len(C), 'mean_stars': stars.mean(), 'star_negative_%': starneg.mean() * 100, 'llm_negative_%': llmneg.mean() * 100,
+         'share_of_star_negative_%': 100.0, 'share_of_llm_negative_%': 100.0}]
+for pr in PROBLEMS10:
+    m = C['probs'].apply(lambda l, pr=pr: pr in l).values
+    rows.append({'problem': pr, 'n': int(m.sum()), 'mean_stars': stars[m].mean(), 'star_negative_%': starneg[m].mean() * 100, 'llm_negative_%': llmneg[m].mean() * 100,
+                 'share_of_star_negative_%': (m & starneg).sum() / starneg.sum() * 100, 'share_of_llm_negative_%': (m & llmneg).sum() / llmneg.sum() * 100})
+OUT4['R4_problem_dissatisfaction'] = pd.DataFrame(rows)
+# ---------------- (5) Bahia detected rates with Wilson intervals; Fear counts ----------------
+rows = []
+for site in ['medina', 'bahia']:
+    ms = (C['site'] == site).values; n = int(ms.sum())
+    for pr in PROBLEMS10:
+        k = int(C['probs'][ms].apply(lambda l, pr=pr: pr in l).sum()); lo, hi = wilson_ci(k, n)
+        rows.append({'site': site, 'item': pr, 'k': k, 'n': n, 'rate_%': k / n * 100, 'wilson_lo_%': lo * 100, 'wilson_hi_%': hi * 100})
+    for e in ['Fear', 'Anger', 'Disgust']:
+        k = int((C['llm_emotion'][ms].astype(str) == e).sum()); lo, hi = wilson_ci(k, n)
+        rows.append({'site': site, 'item': 'emotion_' + e, 'k': k, 'n': n, 'rate_%': k / n * 100, 'wilson_lo_%': lo * 100, 'wilson_hi_%': hi * 100})
+OUT4['R4_site_rates_wilson'] = pd.DataFrame(rows)
+# ---------------- (7) effect sizes for site differences ----------------
+site = C['site'].values; rows = []
+def cv(tab):
+    chi2 = chi2_contingency(tab)[0]; n = tab.values.sum(); return np.sqrt(chi2 / (n * (min(tab.shape) - 1)))
+for name, col in [('sentiment (3 classes)', C['llm_sentiment'].astype(str).where(C['llm_sentiment'].astype(str).isin(LAB), 'Neutral')),
+                  ('emotional tone', C['llm_emotion'].astype(str))]:
+    rows.append({'comparison': name, 'cramers_V': cv(pd.crosstab(site, col.values))})
+for pr in PROBLEMS10 + ['Negative', 'Joy', 'Frustration']:
+    if pr == 'Negative': x = llmneg
+    elif pr in ['Joy', 'Frustration']: x = (C['llm_emotion'].astype(str) == pr).values
+    else: x = C['probs'].apply(lambda l, pr=pr: pr in l).values
+    pm, pb = x[site == 'medina'].mean(), x[site == 'bahia'].mean()
+    rows.append({'comparison': pr, 'medina_%': pm * 100, 'bahia_%': pb * 100, 'diff_pp': (pm - pb) * 100, 'cramers_V': cv(pd.crosstab(site, x))})
+OUT4['R4_site_effect_sizes'] = pd.DataFrame(rows)
+
+# Medina only: share of star-negative reviews that mention each problem
+Cm = C[C['site'] == 'medina']; sn = (Cm['star_label'] == 'Negative').values; ln_ = (Cm['llm_sentiment'].astype(str) == 'Negative').values
+rows = []
+for pr in PROBLEMS10:
+    m = Cm['probs'].apply(lambda l, pr=pr: pr in l).values
+    rows.append({'problem': pr, 'n_medina': int(m.sum()), 'mean_stars': Cm['stars'].astype(float).values[m].mean(), 'star_negative_%': sn[m].mean() * 100,
+                 'share_of_star_negative_%': (m & sn).sum() / sn.sum() * 100, 'share_of_llm_negative_%': (m & ln_).sum() / ln_.sum() * 100})
+OUT4['R4_problem_dissat_medina'] = pd.DataFrame(rows)
+OUT4['R4_problem_dissat_medina'].loc[len(rows)] = {'problem': 'All Medina reviews', 'n_medina': len(Cm), 'mean_stars': Cm['stars'].astype(float).mean(), 'star_negative_%': sn.mean() * 100, 'share_of_star_negative_%': 100.0, 'share_of_llm_negative_%': 100.0}
+# negative-label precision / recall by period (reference sample)
+pl = L['sentiment'].astype(str).values; rows = []
+for name, m in [('2004-2019', per == '2004-2019'), ('2020-2026', per != '2004-2019'), ('2024-2025', per == '2024-2025')]:
+    r = {'group': name, 'n': int(m.sum())}
+    for ref in ['A1', 'A2']:
+        y = hr[f'{ref}_sentiment'].values; tp = int(((y == 'Negative') & (pl == 'Negative') & m).sum())
+        r.update({f'neg_precision_{ref}': tp / ((pl == 'Negative') & m).sum(), f'neg_recall_{ref}': tp / ((y == 'Negative') & m).sum(), f'tp_{ref}': tp,
+                  f'llm_neg_{ref}': int(((pl == 'Negative') & m).sum()), f'human_neg_{ref}': int(((y == 'Negative') & m).sum()),
+                  f'n_human_nonneg_{ref}': int(((y != 'Negative') & m).sum()), f'nonneg_labelled_neg_{ref}': int(((y != 'Negative') & (pl == 'Negative') & m).sum()),
+                  f'n_human_neutral_{ref}': int(((y == 'Neutral') & m).sum()), f'neutral_labelled_neg_{ref}': int(((y == 'Neutral') & (pl == 'Negative') & m).sum())})
+    rows.append(r)
+OUT4['R4_negative_label_by_period'] = pd.DataFrame(rows)
+for _k, _v in OUT4.items(): TABLES[_k] = _v.round(3)
 
 # (d) per-emotion precision and recall, atmosphere mention rate, validation-sample length coverage
 rows = []
