@@ -2,7 +2,7 @@
 
 Data and code for the paper **"A training-free large language model framework for multidimensional analysis of tourism reviews"** (Abdelilah Omari and Imane Satauri, L3IA Laboratory, Sidi Mohamed Ben Abdellah University, Fez, Morocco; submitted to *Discover Artificial Intelligence*).
 
-The repository lets anyone regenerate every table (1–11, A1–A12) and figure (3–8) of the paper **without API calls and without the review texts**.
+The repository lets anyone regenerate every table (1–11, A1–A14) and figure (3–8) of the paper **without API calls and without the review texts**.
 
 ## Quick start
 
@@ -13,7 +13,7 @@ jupyter notebook reproduce_all.ipynb     # or: python reproduce_all.py
 
 `reproduce_all` writes to `outputs/`:
 
-* `all_tables.xlsx`: one sheet per table, plus the sheets `R2_*` for the robustness analyses (run-to-run variability, batch composition, rubric-aligned prompt, post-stratification, corrected prevalence, per-emotion metrics, permutation test) and `R3_*` for the intervals of the corrected rates and the site-specific error rates.
+* `all_tables.xlsx`: one sheet per table, plus the sheets `R2_*` for the robustness analyses (run-to-run variability, batch composition, rubric-aligned prompt, post-stratification, corrected prevalence, per-emotion metrics, permutation test) `R3_*` for the intervals of the corrected rates and the site-specific error rates, and `R4_*` (fourth revision) for agreement by period, the association of each problem with low ratings, site rates with Wilson intervals and effect sizes.
 * `fig3_confusion.png` … `fig8_heatmap.png`: the figures, redrawn from the data (layout may differ slightly from the published figures; the numbers are the same).
 
 Bootstrap confidence intervals use 2,000 resamples with seed 42. The intervals of the post-stratified precision and recall and of the corrected problem rates (Tables 4, 8, 9 and A12) use Jeffreys posteriors propagated by simulation (20,000 draws, seed 42), which remain valid when a cell of the reference sample is empty (sheets `R3_*`, added in the third revision, which also contain the false-omission rates by site; in `R3_site_corrected`, the site-specific estimates for categories with very few reference reviews per star class are not used in the paper, and for two of them the point estimate, which uses the pooled positive predictive value, lies just outside the simulated interval). The full script takes about 20 minutes.
