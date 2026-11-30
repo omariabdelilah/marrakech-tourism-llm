@@ -1,0 +1,19 @@
+{
+  "run_date": "2026-11-30T00:51:31",
+  "model": "gemini-2.5-flash",
+  "model_versions_seen": [
+    "gemini-2.5-flash"
+  ],
+  "library": "google-genai 2.12.1",
+  "python": "3.13.16",
+  "temperature": 0.0,
+  "seed": 42,
+  "thinking_budget": 8192,
+  "batch_size": 15,
+  "order_seed": 300,
+  "input": "full text",
+  "prices_used": {
+    "input": 0.3,
+    "output": 2.5
+  }
+}
