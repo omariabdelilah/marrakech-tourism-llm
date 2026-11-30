@@ -2,7 +2,7 @@
 # # Reproduction notebook
 # **A training-free large language model framework for multidimensional analysis of tourism reviews**
 #
-# This notebook regenerates every table (1–11, A1–A14) and figure (3–8) of the paper from the anonymised files in
+# This notebook regenerates every table (1–10, A1–A16) and figure (3–8) of the paper from the anonymised files in
 # `data/`. It makes **no API calls** and needs no review text.
 #
 # Main analysis: Gemini 2.5 Flash on the full review text, temperature 0, seed 42,
@@ -18,6 +18,10 @@
 # Bootstrap confidence intervals use 2,000 resamples with seed 42; the intervals of the post-stratified precision and recall
 # and of the corrected problem rates (Tables 4, 8, 9, A12) use Jeffreys posteriors propagated by simulation (20,000 draws, seed 42). Running the notebook from top to
 # bottom reproduces the values reported in the paper. Runtime: about 15 minutes on a laptop.
+#
+# Fifth revision: the 10 duplicate records are removed on loading (see DUPLICATES below), and section 11c adds the
+# fifth-round analyses (sheets R5_*). Section headings keep the table numbers of earlier versions: Table 6 is now A16,
+# Tables 7-8 are 6-7, Table 9 is 8, Table 10 is 9 and Table 11 is 10. Figures in the layout of the paper: make_paper_figures.py.
 
 # %%
 import os, json, ast, re, warnings
@@ -38,6 +42,18 @@ SEED, B, TRUNC = 42, 2000, 500
 TABLES = {}
 
 def RNG(): return np.random.default_rng(SEED)
+
+# Ten records were retrieved twice because of a pagination artefact of the collection (the last review of one
+# 10-review page repeated as the first review of the next page; the second copy has a row_id that is a multiple
+# of 10). They are removed from every file on loading, so all analyses use 14,828 unique reviews.
+DUPLICATES = [580, 620, 660, 680, 750, 790, 840, 890, 910, 930]
+_read_csv = pd.read_csv
+def _read_csv_dedup(*a, **k):
+    d = _read_csv(*a, **k)
+    if isinstance(d, pd.DataFrame) and 'row_id' in d.columns:
+        d = d[~d['row_id'].isin(DUPLICATES)].reset_index(drop=True)
+    return d
+pd.read_csv = _read_csv_dedup
 
 # %% [markdown]
 # ## 1. Load data and preprocessing
@@ -92,7 +108,7 @@ df['star_neg'] = (df['star_label'] == 'Negative').astype(int)
 N = len(df)
 print(f"Corpus: {N:,} reviews | Medina {(df.site=='medina').sum():,} | Bahia {(df.site=='bahia').sum():,}")
 print("Star-derived classes (%):", (df.star_label.value_counts(normalize=True) * 100).round(1).to_dict())
-print(f"Reviews > {TRUNC} characters: {df.long.sum():,} | exact duplicate records are kept (no reviews removed)")
+print(f"Reviews > {TRUNC} characters: {df.long.sum():,} | duplicate records removed: {len(DUPLICATES)}")
 print(f"Reviews without LLM output in run 1 (excluded from LLM analyses): {MISSING_RUN1}; analysed: {len(df):,} of {N_ALL:,}")
 
 # %% [markdown]
@@ -176,12 +192,12 @@ for m, col in [('VADER', 'vader_full'), ('BERT', 'bert_full'), ('SiEBERT', 'sieb
         p, r, f, _ = precision_recall_fscore_support(df.star_label, df[col], labels=LAB, average=av, zero_division=0)
         t1a.loc[t1a.Method == m, f'{av[0]}P'] = p; t1a.loc[t1a.Method == m, f'{av[0]}R'] = r
         t1a.loc[t1a.Method == m, f'{av[0]}F1'] = f
-TABLES['Table1_PanelA'] = t1a.round(3); TABLES['TableA1_paired'] = tA1.round(4)
+TABLES['Table1_PanelA'] = t1a.round(6); TABLES['TableA1_paired'] = tA1.round(6)
 print(t1a.round(3).to_string(index=False)); print(tA1.round(3).to_string(index=False))
 
 # Sensitivity: baselines on the first 500 characters (preliminary configuration)
 sens, _ = compare_methods(df['star_label'], {'VADER 500 chars': df['vader_trunc'], 'BERT 500 chars': df['bert_trunc'], 'SiEBERT 500 chars': df['siebert_trunc']})
-TABLES['Table1_500char_sensitivity'] = sens.round(3)
+TABLES['Table1_500char_sensitivity'] = sens.round(6)
 
 # Table 2: per-class, LLM
 p, r_, f, s = precision_recall_fscore_support(df.star_label, df.llm_pred, labels=LAB, zero_division=0)
@@ -219,13 +235,13 @@ PB = {'VADER': S.vader_full.values, 'BERT': S.bert_full.values, 'SiEBERT': S.sie
       'LLM': L.sentiment.values, 'LLM single-review calls': run_labels('single_300').reindex(hr.index).values,
       'LLM rubric-aligned': run_labels('rubric_300').reindex(hr.index).values, 'Star-derived labels': S.star_label.values}
 t1b, pb = compare_methods(hr['A1_sentiment'], PB)
-t1b2, pb2 = compare_methods(hr['A2_sentiment'], PB); TABLES['Table1_PanelB_A2'] = t1b2.round(3); TABLES['Table1_PanelB_A2_paired'] = pb2.round(4)
+t1b2, pb2 = compare_methods(hr['A2_sentiment'], PB); TABLES['Table1_PanelB_A2'] = t1b2.round(6); TABLES['Table1_PanelB_A2_paired'] = pb2.round(6)
 for m, v in PB.items():
     t1b.loc[t1b.Method == m, 'Acc_vs_A2'] = (np.asarray(v) == hr['A2_sentiment'].values).mean()
 cons = hr['A1_sentiment'] == hr['A2_sentiment']
 for m, v in PB.items():
     t1b.loc[t1b.Method == m, 'Acc_consensus'] = (np.asarray(v)[cons.values] == hr['A1_sentiment'].values[cons.values]).mean()
-TABLES['Table1_PanelB'] = t1b.round(3); TABLES['Table1_PanelB_paired'] = pb.round(4)
+TABLES['Table1_PanelB'] = t1b.round(6); TABLES['Table1_PanelB_paired'] = pb.round(6)
 print(t1b.round(3).to_string(index=False)); print(pb.round(3).to_string(index=False))
 
 # Table A2
@@ -255,7 +271,7 @@ for d in HDIMS + [f'p_{p}' for p in PROBLEMS10]:
     lo_min, hi_min = (lo, hi) if k1 <= k2 else (lo2, hi2); r['CI_crosses_boundary'] = tier(lo_min) != tier(hi_min)
     rows.append(r)
 t78 = pd.DataFrame(rows)
-TABLES['Table7_8_human_validation'] = t78.round(3); print(t78.round(3).to_string(index=False))
+TABLES['Table7_8_human_validation'] = t78.round(6); print(t78.round(6).to_string(index=False))
 
 # 3-problem cap: reviews for which annotator 1 listed at most three problems
 cap = hr[[f'A1_p_{p}' for p in PROBLEMS10]].sum(1).values <= 3
@@ -263,7 +279,7 @@ rows = []
 for d in HDIMS + [f'p_{p}' for p in PROBLEMS10]:
     w = 'quadratic' if d == 'score' else None
     rows.append({'dimension': d, 'kappa_all': kappa(hr[f'A1_{d}'], L[d], w), 'kappa_excl_>3_problems': kappa(hr[f'A1_{d}'][cap], L[d][cap], w)})
-tsub = pd.DataFrame(rows); TABLES['Sec4_5_subsets'] = tsub.round(3)
+tsub = pd.DataFrame(rows); TABLES['Sec4_5_subsets'] = tsub.round(6)
 
 # %% [markdown]
 # ## 5. Tables 3, 4, 5 and Figures 4, 5 — descriptive outputs
@@ -277,7 +293,7 @@ TABLES['Table4_problems'] = t4.reset_index(); print(t4)
 allm = [p for x in df.probs for p in x]; off = [p for p in allm if p not in PROBLEM_SCHEMA]
 t5 = pd.concat({s: df[c].value_counts() for s, c in [('Price perception', 'llm_price_perception'),
                                                       ('Recommendation', 'llm_recommendation'), ('Revisit', 'llm_revisit')]})
-t5 = pd.DataFrame({'count': t5, '%': (t5 / N * 100).round(1)}); TABLES['Table5_economic'] = t5.reset_index(); print(t5)
+t5 = pd.DataFrame({'count': t5, '%': (t5 / N * 100).round(6)}); TABLES['Table5_economic'] = t5.reset_index(); print(t5)
 
 emo = df.llm_emotion.value_counts(); top8 = emo[emo.index.isin(EMOTIONS)].head(8)
 fig, ax = plt.subplots(1, 2, figsize=(14, 5))
@@ -322,7 +338,7 @@ for p in PROBLEMS10: add(f'Problem {p}', gp.apply(lambda x: int(p in x)), cp.app
 jac = np.array([1.0 if not (set(a) | set(b)) else len(set(a) & set(b)) / len(set(a) | set(b)) for a, b in zip(gp, cp)])
 rows.append({'dimension': 'Problems mean Jaccard', 'raw_agreement': jac.mean()})
 for nm, c in [('Price perception', 'Price'), ('Recommendation', 'Recom.'), ('Revisit intention', 'Revisit')]: add(nm, il[f'G_{c}'], il[f'C_{c}'])
-t6 = pd.DataFrame(rows); TABLES['Table6_interLLM'] = t6.round(3); print(t6.round(3).to_string(index=False))
+t6 = pd.DataFrame(rows); TABLES['Table6_interLLM'] = t6.round(6); print(t6.round(6).to_string(index=False))
 
 # %% [markdown]
 # ## 7. Site comparison — Table 9, Figure 6, within-period checks
@@ -330,9 +346,9 @@ t6 = pd.DataFrame(rows); TABLES['Table6_interLLM'] = t6.round(3); print(t6.round
 # %%
 t9 = pd.DataFrame({s: [df[df.site == s].probs.apply(lambda x, p=p: p in x).mean() * 100 for p in PROBLEMS10] for s in ['medina', 'bahia']}, index=PROBLEMS10)
 t9['ratio'] = t9.medina / t9.bahia; t9 = t9.sort_values('ratio', ascending=False)
-TABLES['Table9_site_problems'] = t9.round(2).reset_index(); print(t9.round(2))
+TABLES['Table9_site_problems'] = t9.round(6).reset_index(); print(t9.round(6))
 es = pd.crosstab(df.llm_emotion, df.site, normalize='columns') * 100
-TABLES['Fig6_emotion_by_site'] = es.round(2).reset_index()
+TABLES['Fig6_emotion_by_site'] = es.round(6).reset_index()
 e8 = es.loc[top8.index]
 e8.plot.bar(figsize=(10, 5), color=['#C44E52', '#4C72B0']); plt.ylabel('% of reviews'); plt.tight_layout()
 plt.savefig(f'{OUT}/fig6_emotion_by_site.png', dpi=200); plt.close()
@@ -340,7 +356,7 @@ pre = df[df.period == '2004-2019']
 wp = {'Joy': [(pre[pre.site == s].llm_emotion == 'Joy').mean() * 100 for s in ['medina', 'bahia']],
       'Negative': [(pre[pre.site == s].llm_pred == 'Negative').mean() * 100 for s in ['medina', 'bahia']],
       'Aggressive vendors': [pre[pre.site == s].probs.apply(lambda x: 'Aggressive_vendors' in x).mean() * 100 for s in ['medina', 'bahia']]}
-TABLES['Sec4_6_within_2004_2019'] = pd.DataFrame(wp, index=['medina', 'bahia']).T.round(1).reset_index()
+TABLES['Sec4_6_within_2004_2019'] = pd.DataFrame(wp, index=['medina', 'bahia']).T.round(6).reset_index()
 # Trip type and its missingness
 tt = df.dropna(subset=['trip_type'])
 TABLES['Sec4_6_trip_type_safety'] = pd.DataFrame({g: [tt[tt.trip_type == g].probs.apply(lambda x: 'Safety' in x).mean() * 100]
@@ -349,7 +365,7 @@ df['tt_missing'] = df.trip_type.isna(); rows = []
 for fac in ['site', 'star_label', 'llm_pred', 'long', 'period']:
     c2, p, dof, V = cramers_v(pd.crosstab(df[fac], df.tt_missing))
     rows.append({'factor': fac, 'chi2': c2, 'p': p, 'CramerV': V})
-tmiss = pd.DataFrame(rows); TABLES['Sec4_6_triptype_missingness'] = tmiss.round(4)
+tmiss = pd.DataFrame(rows); TABLES['Sec4_6_triptype_missingness'] = tmiss.round(6)
 
 # %% [markdown]
 # ## 8. Temporal analysis — Table 10, Figure 7
@@ -361,7 +377,7 @@ for per, g in df.groupby('period', observed=True):
     for lab, col in [('LLM', 'llm_neg'), ('stars', 'star_neg')]:
         k_ = g[col].sum(); lo, hi = wilson(k_, n); r[f'neg_{lab}_%'] = k_ / n * 100; r[f'{lab}_lo'] = lo * 100; r[f'{lab}_hi'] = hi * 100
     r['mean_LLM_score'] = g.llm_score.mean(); rows.append(r)
-t10 = pd.DataFrame(rows); TABLES['Table10_temporal'] = t10.round(2); print(t10.round(1).to_string(index=False))
+t10 = pd.DataFrame(rows); TABLES['Table10_temporal'] = t10.round(6); print(t10.round(6).to_string(index=False))
 for per, v in [('2004-2019', 15.2), ('2020', 20.0), ('2021-2023', 20.4), ('2024-2025', 35.2), ('2026 (partial)', 33.3)]:
     pass
 c2, p, dof, V = cramers_v(pd.crosstab(df.period, df.llm_neg))
@@ -369,21 +385,28 @@ m = smf.logit("llm_neg ~ C(period, Treatment('2004-2019')) + C(site)", data=df).
 orr = pd.DataFrame({'OR': np.exp(m.params), 'lo': np.exp(m.conf_int()[0]), 'hi': np.exp(m.conf_int()[1])})
 m2 = smf.logit("llm_neg ~ C(period, Treatment('2004-2019')) + C(site) + C(trip_type)", data=tt.assign(llm_neg=tt.llm_pred.eq('Negative').astype(int))).fit(disp=0)
 orr2 = pd.DataFrame({'OR': np.exp(m2.params), 'lo': np.exp(m2.conf_int()[0]), 'hi': np.exp(m2.conf_int()[1])})
-TABLES['Table10_logit'] = orr.round(3).reset_index(); TABLES['Table10_logit_triptype'] = orr2.round(3).reset_index()
+TABLES['Table10_logit'] = orr.round(6).reset_index(); TABLES['Table10_logit_triptype'] = orr2.round(6).reset_index()
 yr = df.groupby('year').agg(n=('llm_neg', 'size'), neg=('llm_neg', 'mean'), pos=('llm_pred', lambda x: (x == 'Positive').mean()),
                             neu=('llm_pred', lambda x: (x == 'Neutral').mean()))
-TABLES['Fig7_per_year'] = (yr.assign(neg=yr.neg * 100, pos=yr.pos * 100, neu=yr.neu * 100)).round(1).reset_index()
+TABLES['Fig7_per_year'] = (yr.assign(neg=yr.neg * 100, pos=yr.pos * 100, neu=yr.neu * 100)).round(6).reset_index()
+_ci = np.array([wilson(round(f * n), n) for f, n in zip(yr.neg, yr.n)]) * 100
+TABLES['Fig7_per_year']['neg_lo'] = np.round(_ci[:, 0], 1); TABLES['Fig7_per_year']['neg_hi'] = np.round(_ci[:, 1], 1)
 y = yr[yr.index >= 2011]
-plt.figure(figsize=(10, 5))
+plt.figure(figsize=(10, 5.4))
 for c, lab, col in [('pos', 'Positive', '#55A868'), ('neu', 'Neutral', '#8C8C8C'), ('neg', 'Negative', '#C44E52')]:
     plt.plot(y.index, y[c] * 100, marker='o', label=lab, color=col)
-plt.axvspan(2019.5, 2020.5, color='grey', alpha=.2); plt.ylabel('% of reviews'); plt.legend(); plt.tight_layout()
+    ci = np.array([wilson(round(f * n), n) for f, n in zip(y[c], y.n)]) * 100   # Wilson 95% band for each yearly share
+    plt.fill_between(y.index, ci[:, 0], ci[:, 1], color=col, alpha=.15, linewidth=0)
+for yy, n in zip(y.index, y.n): plt.annotate(f'n={n:,}', (yy, 101), ha='center', fontsize=6.5, rotation=90, va='bottom')
+plt.ylim(0, 112); plt.xticks(list(y.index), [str(v) + ('*' if v == 2026 else '') for v in y.index], fontsize=8)
+plt.axvspan(2019.5, 2020.5, color='grey', alpha=.2); plt.ylabel('% of reviews'); plt.xlabel('Year written (* partial year, January-March)')
+plt.legend(loc='center left'); plt.tight_layout()
 plt.savefig(f'{OUT}/fig7_temporal.png', dpi=200); plt.close()
 ws = {s: [(df[(df.site == s) & (df.period == p)].llm_neg.mean() * 100) for p in ['2004-2019', '2024-2025']] for s in ['bahia', 'medina']}
 early, late = df[df.year <= 2019], df[df.year >= 2021]
 dec = pd.DataFrame({p: [early.probs.apply(lambda x, p=p: p in x).mean() * 100, late.probs.apply(lambda x, p=p: p in x).mean() * 100]
                     for p in ['Overcrowding', 'High_prices', 'Poor_condition', 'Aggressive_vendors']}, index=['2004-2019', '2021-2026']).T
-TABLES['Sec4_7_decomposition'] = dec.round(1).reset_index()
+TABLES['Sec4_7_decomposition'] = dec.round(6).reset_index()
 
 # %% [markdown]
 # ## 9. Problem–emotion structure — Table 11, Figure 8, Table A8
@@ -398,7 +421,7 @@ cond = (pd.crosstab(pairs_all.problem, pairs_all.emotion, normalize='index') * 1
 marg = df.llm_emotion.value_counts(normalize=True) * 100
 t11 = pd.concat([marg.reindex(['Joy', 'Frustration', 'Anger', 'Fear', 'Disgust']).rename('Marginal'),
                  cond.loc[['Aggressive_vendors', 'Overcrowding', 'Scam', 'Safety'], ['Joy', 'Frustration', 'Anger', 'Fear', 'Disgust']].T], axis=1)
-TABLES['Table11_conditional'] = t11.round(1).reset_index(); print(t11.round(1))
+TABLES['Table11_conditional'] = t11.round(6).reset_index(); print(t11.round(6))
 plt.figure(figsize=(10, 7)); plt.imshow(cond.values, cmap='Reds')
 plt.xticks(range(cond.shape[1]), cond.columns, rotation=45, ha='right'); plt.yticks(range(cond.shape[0]), cond.index)
 for i in range(cond.shape[0]):
@@ -483,7 +506,7 @@ for d in RDIMS:
     lo, hi = np.nanpercentile(ds, [2.5, 97.5])
     rows.append({'dimension': d, 'joint': kj, 'dedicated': ks, 'diff': ks - kj, 'lo': lo, 'hi': hi, 'significant': lo > 0 or hi < 0,
                  'run_to_run_kappa(original vs same-day joint)': kap(O[d], J[d], d), 'original_vs_human': kap(O[d], h, d)})
-tA6 = pd.DataFrame(rows); TABLES['TableA6_joint_vs_dedicated'] = tA6.round(3); print(tA6.round(3).to_string(index=False))
+tA6 = pd.DataFrame(rows); TABLES['TableA6_joint_vs_dedicated'] = tA6.round(6); print(tA6.round(6).to_string(index=False))
 def cramer_pe(x):
     rec = [(p, e) for l, e in zip(x.problems, x.emotion) for p in (l or []) if p in PROBLEMS10]
     c = pd.crosstab(pd.Series([r[0] for r in rec]), pd.Series([r[1] for r in rec])); return cramers_v(c)[3]
@@ -502,9 +525,9 @@ for d in HDIMS + [f'p_{p}' for p in PROBLEM_SCHEMA]:
     lo, hi = np.nanpercentile(ks, [2.5, 97.5])
     rows.append({'dimension': d, 'EN_vs_ORIG': k1, 'lo': lo, 'hi': hi, 'EN_vs_EN2': k2,
                  'reviews_with_problem': int(((EN[d] + OR[d]) > 0).sum()) if d.startswith('p_') else None})
-tA7 = pd.DataFrame(rows); TABLES['TableA7_translation'] = tA7.round(3); print(tA7.round(3).to_string(index=False))
+tA7 = pd.DataFrame(rows); TABLES['TableA7_translation'] = tA7.round(6); print(tA7.round(6).to_string(index=False))
 bylang = pd.DataFrame({lang: [kap(EN.loc[gi.index, 'sentiment'], OR.loc[gi.index, 'sentiment'], 'sentiment')] for lang, gi in si.groupby('language')})
-TABLES['TableA7_sentiment_by_language'] = bylang.round(2)
+TABLES['TableA7_sentiment_by_language'] = bylang.round(6)
 
 # Table A3: off-schema outputs and where they cluster
 df['prob_off'] = df.probs.apply(lambda x: any(p not in PROBLEM_SCHEMA for p in x))
@@ -518,7 +541,7 @@ for fac, col in [('Site', 'site'), ('Star-derived class', 'star_label'), ('Revie
     c2, p, dof, V = cramers_v(pd.crosstab(df[col], df.any_off))
     for lvl, gg in df.groupby(col, observed=True):
         rows.append({'factor': fac, 'level': lvl, 'n': len(gg), 'any_off_%': gg.any_off.mean() * 100, 'problem_off_%': gg.prob_off.mean() * 100, 'p': p, 'CramerV': V})
-tA3 = pd.DataFrame(rows); TABLES['TableA3_offschema'] = tA3.round(3); print(tA3.round(2).to_string(index=False))
+tA3 = pd.DataFrame(rows); TABLES['TableA3_offschema'] = tA3.round(6); print(tA3.round(6).to_string(index=False))
 TABLES['TableA3_offschema_labels'] = pd.Series(off).value_counts().rename_axis('label').reset_index(name='n')
 
 # Cost (Section 3.3)
@@ -530,7 +553,7 @@ TABLES['Cost_round1_checks'] = cost
 s2 = pd.read_csv(f'{DATA}/runs/summary.csv'); tl2 = pd.read_csv(f'{DATA}/runs/token_log.csv')
 s2['usd_per_1000_reviews'] = s2.cost_usd / s2.done.str.split('/').str[0].astype(int) * 1000
 s2['fallback_requests'] = [int((tl2.part == p + '_fallback').sum()) for p in s2.part]
-TABLES['Cost_revision2_runs'] = s2.round(3)
+TABLES['Cost_revision2_runs'] = s2.round(6)
 
 # %% [markdown]
 # ## 11. Table A4 — validity evidence behind each management implication
@@ -580,11 +603,11 @@ for k, X in RUNS.items():
         r[f'{s_}_AV%'] = X.loc[COMMON, 'p_Aggressive_vendors'].values[m_].mean() * 100
     rows.append(r)
 rr = pd.DataFrame(rows).set_index('run').T; rr['mean'] = rr.mean(1); rr['sd'] = rr[['run1', 'run2', 'run3']].std(1, ddof=1)
-TABLES['R2_run_to_run'] = rr.round(4).reset_index()
+TABLES['R2_run_to_run'] = rr.round(6).reset_index()
 rows = []
 for a_, b_ in [('run1', 'run2'), ('run1', 'run3'), ('run2', 'run3')]:
     for d_ in ALLD: rows.append({'pair': f'{a_} vs {b_}', 'dimension': d_, 'kappa': kappa(RUNS[a_].loc[COMMON, d_], RUNS[b_].loc[COMMON, d_], 'quadratic' if d_ == 'score' else None)})
-TABLES['R2_run_agreement'] = pd.DataFrame(rows).pivot(index='dimension', columns='pair', values='kappa').round(3).reset_index()
+TABLES['R2_run_agreement'] = pd.DataFrame(rows).pivot(index='dimension', columns='pair', values='kappa').round(6).reset_index()
 # tier stability across runs (conservative kappa)
 rows = []
 for k, X in RUNS.items():
@@ -606,7 +629,7 @@ for d_ in ALLD:
     for k in RUNS: r[f'single_vs_{k}'] = kappa(SC.loc[ids2, d_], RUNS[k].loc[ids2, d_], 'quadratic' if d_ == 'score' else None)
     r['run1_vs_run2'] = kappa(RUNS['run1'].loc[ids2, d_], RUNS['run2'].loc[ids2, d_], 'quadratic' if d_ == 'score' else None)
     rows.append(r)
-TABLES['R2_single_vs_batched_kappa'] = pd.DataFrame(rows).round(3)
+TABLES['R2_single_vs_batched_kappa'] = pd.DataFrame(rows).round(6)
 M2 = META.loc[ids2]; rows = []
 for nm, X in [('single-review calls', SC.loc[ids2])] + [(f'{k} (random batches)', v.loc[ids2]) for k, v in RUNS.items()] + [('original run (file-order batches, 500 chars)', orig_outputs(ids2))]:
     r = {'source': nm, 'n': len(ids2)}
@@ -619,7 +642,7 @@ for nm, X in [('single-review calls', SC.loc[ids2])] + [(f'{k} (random batches)'
     for per in ['2004-2019', '2024-2025']: r[f'Neg%_{per}'] = (xs.values[(M2.period == per).values] == 'Negative').mean() * 100
     r['Acc_vs_stars'] = (xs.values == M2.star_label.values).mean()
     rows.append(r)
-TABLES['R2_batch_effect_contrasts'] = pd.DataFrame(rows).round(2)
+TABLES['R2_batch_effect_contrasts'] = pd.DataFrame(rows).round(6)
 def human_kappas(X, label):
     rows = []
     for d_ in ALLD:
@@ -629,7 +652,7 @@ def human_kappas(X, label):
     return pd.DataFrame(rows)
 hk = pd.concat([human_kappas(RUNS['run1'], 'batched (run 1)'), human_kappas(S3, 'single-review calls'), human_kappas(RB, 'rubric-aligned prompt'),
                 human_kappas(orig_outputs(list(hr.index)), 'original configuration')])
-TABLES['R2_human_kappa_by_configuration'] = hk.round(3)
+TABLES['R2_human_kappa_by_configuration'] = hk.round(6)
 
 # (c) post-stratified agreement (weights = corpus star-class shares) and corrected problem prevalence
 Wc = META.star_label.value_counts(normalize=True).reindex(LAB); strata = META.loc[hr.index, 'star_label'].values
@@ -648,7 +671,7 @@ for ref in ['A1', 'A2']:
         v = np.asarray(v); pt = wmetrics(y, v, wts(strata)); bs = np.array([wmetrics(y[i], v[i], wts(strata[i])) for i in BI])
         lo, hi = np.percentile(bs, [2.5, 97.5], 0)
         rows.append({'reference': ref, 'Method': m_, 'Acc_w': pt[0], 'Acc_lo': lo[0], 'Acc_hi': hi[0], 'BAcc_w': pt[1], 'BAcc_lo': lo[1], 'BAcc_hi': hi[1], 'mF1_w': pt[2]})
-TABLES['R2_PanelB_poststratified'] = pd.DataFrame(rows).round(3)
+TABLES['R2_PanelB_poststratified'] = pd.DataFrame(rows).round(6)
 def wPR(y, p, w):
     tp = (w * (y == 1) * (p == 1)).sum(); fp = (w * (y == 0) * (p == 1)).sum(); fn = (w * (y == 1) * (p == 0)).sum()
     return (tp / (tp + fp) if tp + fp > 0 else np.nan, tp / (tp + fn) if tp + fn > 0 else np.nan)
@@ -674,7 +697,7 @@ for p_ in PROBLEMS10:
                   f'Rw_{ref}': Rw, f'Rw_lo_{ref}': np.nanpercentile(bs[:, 1], 2.5), f'Rw_hi_{ref}': np.nanpercentile(bs[:, 1], 97.5),
                   f'corrected_%_{ref}': c_ * 100, f'corr_lo_{ref}': np.percentile(cb, 2.5) * 100, f'corr_hi_{ref}': np.percentile(cb, 97.5) * 100})
     r['bound_low_%'] = min(r['corr_lo_A1'], r['corr_lo_A2']); r['bound_high_%'] = max(r['corr_hi_A1'], r['corr_hi_A2']); rows.append(r)
-TABLES['R2_corrected_prevalence'] = pd.DataFrame(rows).round(3)
+TABLES['R2_corrected_prevalence'] = pd.DataFrame(rows).round(6)
 
 # corrected prevalence by site: same class-specific PPV and false-omission rates, applied to the
 # star-class mix and detection rates of each site
@@ -697,7 +720,7 @@ for p_ in PROBLEMS10:
             c_ = corr_prev_site(y, pm, strata, cp, site); cb = np.array([corr_prev_site(y[i], pm[i], strata[i], cp, site) for i in BI])
             r.update({f'corrected_%_{ref}': c_ * 100, f'corr_lo_{ref}': np.percentile(cb, 2.5) * 100, f'corr_hi_{ref}': np.percentile(cb, 97.5) * 100})
         rows.append(r)
-TABLES['R2_corrected_by_site'] = pd.DataFrame(rows).round(3)
+TABLES['R2_corrected_by_site'] = pd.DataFrame(rows).round(6)
 
 # post-stratified kappa: each reference review weighted by (corpus share / sample share) of its star class
 def wkappa(a_, b_, quad=False):
@@ -707,7 +730,7 @@ rows = []
 for d in HDIMS + [f'p_{p}' for p in PROBLEMS10]:
     q = d == 'score'; k1 = wkappa(hr[f'A1_{d}'], L[d], q); k2 = wkappa(hr[f'A2_{d}'], L[d], q); hh = wkappa(hr[f'A1_{d}'], hr[f'A2_{d}'], q)
     rows.append({'dimension': d, 'kappa_A1_w': k1, 'kappa_A2_w': k2, 'kappa_min_w': min(k1, k2), 'kappa_A1_A2_w': hh, 'tier_w': tier(min(k1, k2))})
-TABLES['R2_kappa_poststratified'] = pd.DataFrame(rows).round(3)
+TABLES['R2_kappa_poststratified'] = pd.DataFrame(rows).round(6)
 
 # (c2) round 3: intervals that remain valid when a cell is empty (Jeffreys posteriors propagated by simulation),
 # and error rates estimated within each site (check of the assumption behind the site correction)
@@ -791,10 +814,10 @@ for ref in ['A1', 'A2']:
             pt += Wc[s_] * k / n; sim = sim + Wc[s_] * beta_draw(k, n, NS)
         lo, hi = ci(sim, pt); ra.append({'ref': ref, 'method': m_, 'Acc_w': pt, 'lo_J': lo, 'hi_J': hi, 'boundary_cell': zero})
 A = pd.DataFrame(ra)
-TABLES['R3_corrected_jeffreys'] = pd.DataFrame(rows).round(3)
-TABLES['R3_site_corrected'] = pd.DataFrame(rows_site).round(2)
-TABLES['R3_FOR_by_site'] = pd.DataFrame(rows_for).round(2)
-TABLES['R3_A11_jeffreys_check'] = A.round(3)
+TABLES['R3_corrected_jeffreys'] = pd.DataFrame(rows).round(6)
+TABLES['R3_site_corrected'] = pd.DataFrame(rows_site).round(6)
+TABLES['R3_FOR_by_site'] = pd.DataFrame(rows_for).round(6)
+TABLES['R3_A11_jeffreys_check'] = A.round(6)
 
 # (c3) round 4: reference sample by period, problems and dissatisfaction, Bahia Palace rates with Wilson intervals, effect sizes
 rng = RNG(); OUT4 = {}
@@ -881,7 +904,7 @@ for name, m in [('2004-2019', per == '2004-2019'), ('2020-2026', per != '2004-20
                   f'n_human_neutral_{ref}': int(((y == 'Neutral') & m).sum()), f'neutral_labelled_neg_{ref}': int(((y == 'Neutral') & (pl == 'Negative') & m).sum())})
     rows.append(r)
 OUT4['R4_negative_label_by_period'] = pd.DataFrame(rows)
-for _k, _v in OUT4.items(): TABLES[_k] = _v.round(3)
+for _k, _v in OUT4.items(): TABLES[_k] = _v.round(6)
 
 # (d) per-emotion precision and recall, atmosphere mention rate, validation-sample length coverage
 rows = []
@@ -891,7 +914,7 @@ for e in EMOTIONS:
         y = (hr[f'{ref}_emotion'] == e).astype(int).values; p_, r_, f_, _ = precision_recall_fscore_support(y, l_, average='binary', zero_division=0)
         r.update({f'n_{ref}': int(y.sum()), f'P_{ref}': p_, f'R_{ref}': r_, f'F1_{ref}': f_})
     rows.append(r)
-TABLES['R2_emotion_per_class'] = pd.DataFrame(rows).round(3)
+TABLES['R2_emotion_per_class'] = pd.DataFrame(rows).round(6)
 TABLES['R2_atmosphere_mention'] = pd.DataFrame([{'source': nm, 'mention_rate': (np.asarray(v) != 'Not_mentioned').mean()} for nm, v in
     [('LLM (300)', L.asp_atmosphere.values), ('annotator 1', hr.A1_asp_atmosphere.values), ('annotator 2', hr.A2_asp_atmosphere.values),
      ('LLM (corpus)', df.llm_atmosphere.values)]]).round(3)
@@ -918,7 +941,143 @@ for nm, X in [('original configuration', OG), ('main analysis (run 1)', X1)]:
     cmp_[nm] = {**{f'{l_}%': (xs == l_).mean() * 100 for l_ in LAB}, **{f'{p_}%': X[f'p_{p_}'].mean() * 100 for p_ in PROBLEMS10},
                 **{f'Neg%_{per}': (xs.values[(META.loc[COMMON, 'period'] == per).values] == 'Negative').mean() * 100 for per in PERIODS},
                 'kappa_vs_main_sentiment': kappa(xs, X1.sentiment)}
-TABLES['R2_original_vs_main'] = pd.DataFrame(cmp_).round(2).reset_index()
+TABLES['R2_original_vs_main'] = pd.DataFrame(cmp_).round(6).reset_index()
+
+# %% [markdown]
+# ## 11c. Fifth-round analyses: native three-class encoders, recent-period checks, post-stratified agreement tiers,
+# ## unweighted agreement for the 1–5 score, trip-type intervals
+
+# %%
+from scipy.stats import fisher_exact
+OUT5 = {}
+# ---------- (a) two native three-class sentiment encoders (predictions from notebooks/threeclass_baseline.ipynb) ----------
+TC = pd.read_csv(f'{DATA}/threeclass_predictions.csv').set_index('row_id')
+TCM = {'Cardiff (twitter-roberta)': 'cardiff', 'mDistil (multilingual distilbert)': 'mdistil'}
+for nm, key in TCM.items():
+    for kind in ['full', 'trunc']: df[f'{key}_{kind}'] = TC.loc[df.row_id, f'{key}_{kind}'].values
+pa5, pa5p = compare_methods(df['star_label'], {'BERT': df.bert_full, 'SiEBERT': df.siebert_full, **{nm: df[f'{k}_full'] for nm, k in TCM.items()},
+                                               **{nm + ' 500 chars': df[f'{k}_trunc'] for nm, k in TCM.items()}, 'LLM': df.llm_pred})
+for nm, col in [('BERT', 'bert_full'), ('SiEBERT', 'siebert_full'), *[(nm, f'{k}_full') for nm, k in TCM.items()], ('LLM', 'llm_pred')]:
+    p_, r_, f_, _ = precision_recall_fscore_support(df.star_label, df[col], labels=LAB, average='weighted', zero_division=0)
+    pa5.loc[pa5.Method == nm, 'wP'] = p_; pa5.loc[pa5.Method == nm, 'wF1'] = f_
+OUT5['R5_threeclass_vs_stars'] = pa5; OUT5['R5_threeclass_vs_stars_paired'] = pa5p
+S5 = df.set_index('row_id').loc[hr.index]
+PB5 = {'BERT': S5.bert_full.values, 'SiEBERT': S5.siebert_full.values, **{nm: S5[f'{k}_full'].values for nm, k in TCM.items()}, 'LLM': L.sentiment.values}
+rows, prs = [], []
+for ref in ['A1', 'A2']:
+    t_, p_ = compare_methods(hr[f'{ref}_sentiment'], PB5); t_.insert(0, 'reference', ref); p_.insert(0, 'reference', ref); rows.append(t_); prs.append(p_)
+OUT5['R5_threeclass_vs_annotators'] = pd.concat(rows); OUT5['R5_threeclass_vs_annotators_paired'] = pd.concat(prs)
+strata5 = S5.star_label.values; grp5 = [np.where(strata5 == s_)[0] for s_ in LAB]; rng = RNG()
+BI5 = [np.concatenate([rng.choice(g, len(g)) for g in grp5]) for _ in range(B)]
+rows = []
+for ref in ['A1', 'A2']:
+    y = hr[f'{ref}_sentiment'].values
+    for m_, v in PB5.items():
+        v = np.asarray(v); pt = wmetrics(y, v, wts(strata5)); bs = np.array([wmetrics(y[i], v[i], wts(strata5[i])) for i in BI5])
+        lo, hi = np.percentile(bs, [2.5, 97.5], 0)
+        rec = precision_recall_fscore_support(y, v, labels=LAB, average=None, zero_division=0)[1]
+        rows.append({'reference': ref, 'Method': m_, 'kappa': kappa(y, v), 'Acc_w': pt[0], 'Acc_w_lo': lo[0], 'Acc_w_hi': hi[0],
+                     'BAcc_w': pt[1], 'BAcc_w_lo': lo[1], 'BAcc_w_hi': hi[1], **{f'recall_{l_}': r for l_, r in zip(LAB, rec)}})
+OUT5['R5_threeclass_poststrat'] = pd.DataFrame(rows)
+# ---------- (b) recent period: exact tests on the reference sample, and the corpus check by star class ----------
+per5 = META.loc[hr.index, 'period'].values; pl5 = L['sentiment'].astype(str).values; rows = []
+for ref in ['A1', 'A2']:
+    y = hr[f'{ref}_sentiment'].values; nn = y != 'Negative'
+    a = [int(((pl5 == 'Negative') & nn & (per5 == p)).sum()) for p in ['2024-2025', '2004-2019']]
+    b = [int((nn & (per5 == p)).sum()) for p in ['2024-2025', '2004-2019']]
+    neu = [int(((y == 'Neutral') & (per5 == '2024-2025')).sum()), int(((y == 'Neutral') & (pl5 == 'Negative') & (per5 == '2024-2025')).sum())]
+    rows.append({'reference': ref, 'recent_nonneg_labelled_neg': a[0], 'recent_nonneg': b[0], 'early_nonneg_labelled_neg': a[1], 'early_nonneg': b[1],
+                 'recent_neutral': neu[0], 'recent_neutral_labelled_neg': neu[1],
+                 'fisher_p_two_sided': fisher_exact([[a[0], b[0] - a[0]], [a[1], b[1] - a[1]]])[1]})
+OUT5['R5_recent_false_negative_fisher'] = pd.DataFrame(rows)
+rows = []
+for band, sel in [('4-5 stars', df.stars >= 4), ('3 stars', df.stars == 3), ('1-2 stars', df.stars <= 2)]:
+    e = df[sel & (df.period == '2004-2019')]; r = df[sel & (df.period == '2024-2025')]
+    tab = [[int(e.llm_neg.sum()), len(e) - int(e.llm_neg.sum())], [int(r.llm_neg.sum()), len(r) - int(r.llm_neg.sum())]]
+    rows.append({'star_band': band, 'n_2004_2019': len(e), 'LLM_neg_%_2004_2019': e.llm_neg.mean() * 100, 'n_2024_2025': len(r),
+                 'LLM_neg_%_2024_2025': r.llm_neg.mean() * 100, 'fisher_p': fisher_exact(tab)[1]})
+OUT5['R5_llm_negative_within_star_band'] = pd.DataFrame(rows)
+rows = []
+for p in PERIODS:
+    g = df[df.period == p]; rows.append({'period': p, 'n': len(g), 'LLM_neg_%': g.llm_neg.mean() * 100, 'star_neg_%': g.star_neg.mean() * 100,
+                                         'excess_pp': (g.llm_neg.mean() - g.star_neg.mean()) * 100, 'ratio': g.llm_neg.mean() / g.star_neg.mean()})
+OUT5['R5_llm_minus_star_by_period'] = pd.DataFrame(rows)
+# ---------- (c) agreement tiers: unweighted and post-stratified kappa side by side; tier by the weaker value ----------
+def wkappa_idx(a_, b_, idx, w_):
+    a_ = np.asarray(pd.Series(a_).astype(str))[idx]; b_ = np.asarray(pd.Series(b_).astype(str))[idx]
+    if len(set(a_) | set(b_)) < 2: return np.nan
+    return cohen_kappa_score(a_, b_, sample_weight=w_)
+rng = RNG(); BIk = [np.concatenate([rng.choice(g, len(g)) for g in grp5]) for _ in range(B)]
+rows = []
+for d in HDIMS + [f'p_{p}' for p in PROBLEMS10]:
+    a1, a2, l = hr[f'A1_{d}'], hr[f'A2_{d}'], L[d]
+    if d == 'score':   # unweighted kappa on the five score levels (QWK is not used for the tiers)
+        a1, a2, l = a1.astype(int).astype(str), a2.astype(int).astype(str), pd.Series(l).astype(float).astype(int).astype(str)
+    full = np.arange(len(hr)); w0 = wts(strata5)
+    k1, k2 = kappa(a1, l), kappa(a2, l); kw1, kw2 = wkappa_idx(a1, l, full, w0), wkappa_idx(a2, l, full, w0)
+    which_w = 1 if kw1 <= kw2 else 2
+    bsw = np.array([wkappa_idx(a1 if which_w == 1 else a2, l, i, wts(strata5[i])) for i in BIk])
+    r = {'dimension': d, 'kappa_A1': k1, 'kappa_A2': k2, 'kappa_min': min(k1, k2), 'kappa_w_A1': kw1, 'kappa_w_A2': kw2, 'kappa_min_w': min(kw1, kw2),
+         'kappa_min_w_lo': np.nanpercentile(bsw, 2.5), 'kappa_min_w_hi': np.nanpercentile(bsw, 97.5),
+         'tier_unweighted': tier(min(k1, k2)), 'tier_poststratified': tier(min(kw1, kw2)), 'tier_final': tier(min(k1, k2, kw1, kw2))}
+    if d == 'score':
+        r.update({'exact_agreement_A1': (a1.values == l.values).mean(), 'exact_agreement_A2': (a2.values == l.values).mean(),
+                  'kappa_A1_A2': kappa(a1, a2), 'kappa_w_A1_A2': wkappa_idx(a1, a2, full, w0)})
+    rows.append(r)
+OUT5['R5_kappa_tiers'] = pd.DataFrame(rows)
+# bootstrap CI of the unweighted kappa for the 1–5 score (five levels)
+sc = {k: hr[f'{k}_score'].astype(int).astype(str) for k in ['A1', 'A2']}; lsc = pd.Series(L['score']).astype(float).astype(int).astype(str)
+OUT5['R5_score_unweighted'] = pd.DataFrame([{'pair': nm, **dict(zip(['kappa', 'lo', 'hi'], kappa_ci(a_, b_)))} for nm, a_, b_ in
+                                            [('LLM-A1', sc['A1'], lsc), ('LLM-A2', sc['A2'], lsc), ('A1-A2', sc['A1'], sc['A2'])]])
+# ---------- (d) trip type: safety problem and Fear with Wilson intervals ----------
+rows = []
+for g in ['Couples', 'Friends', 'Solo', 'Business']:
+    x = tt[tt.trip_type == g]; n = len(x)
+    for item, k_ in [('Safety problem', int(x.probs.apply(lambda v: 'Safety' in v).sum())), ('Fear', int((x.llm_emotion == 'Fear').sum())),
+                     ('LLM Negative', int((x.llm_pred == 'Negative').sum()))]:
+        lo, hi = wilson(k_, n); rows.append({'trip_type': g, 'item': item, 'k': k_, 'n': n, 'rate_%': k_ / n * 100, 'lo_%': lo * 100, 'hi_%': hi * 100})
+OUT5['R5_trip_type_wilson'] = pd.DataFrame(rows)
+# star-based temporal model (independent of the LLM): star Negative ~ period + site
+_Cdf = C; del C   # the name C is used for a data frame above; patsy needs its C() function here
+m5 = smf.logit("star_neg ~ C(period, Treatment('2004-2019')) + C(site)", data=df).fit(disp=0)
+C = _Cdf
+OUT5['R5_temporal_logit_stars'] = pd.DataFrame({'OR': np.exp(m5.params), 'lo': np.exp(m5.conf_int()[0]), 'hi': np.exp(m5.conf_int()[1])}).reset_index()
+OUT5['R5_temporal_stars_by_site'] = pd.DataFrame([{'site': s_, **{p_: df[(df.site == s_) & (df.period == p_)].star_neg.mean() * 100 for p_ in PERIODS}} for s_ in ['medina', 'bahia']])
+# joint versus dedicated prompts repeated in the MAIN configuration (notebooks/gemini_dedicated_main_config.ipynb):
+# the 300 reference reviews, same batches (order seed 300), a same-day joint control and six dedicated prompts
+DM = f'{DATA}/runs/dedicated_main'
+JM = addp(load_run(f'{DM}/joint_300.csv').loc[IDS])
+CM = addp(pd.concat([load_run(f'{DM}/ded_{x}.csv') for x in ['sentiment', 'score', 'emotion', 'aspects', 'problems', 'economic']], axis=1).loc[IDS])
+rows = []
+for ref in ['A1', 'A2']:
+    rng = RNG()
+    for d in RDIMS:
+        h = hr[f'{ref}_{d}']; kj, ks = kap(JM[d], h, d), kap(CM[d], h, d); ds = []
+        for _ in range(B):
+            i = rng.integers(0, 300, 300)
+            try: ds.append(kap(CM[d].iloc[i], h.iloc[i], d) - kap(JM[d].iloc[i], h.iloc[i], d))
+            except Exception: pass
+        lo, hi = np.nanpercentile(ds, [2.5, 97.5])
+        rows.append({'reference': ref, 'dimension': d, 'joint': kj, 'dedicated': ks, 'diff': ks - kj, 'lo': lo, 'hi': hi, 'significant': lo > 0 or hi < 0})
+OUT5['R5_joint_vs_dedicated_main'] = pd.DataFrame(rows)
+_lg = pd.read_csv(f'{DM}/token_log.csv'); _lg = _lg[_lg.part != 'TEST']
+_lg['cost'] = _lg.prompt_tokens / 1e6 * 0.30 + (_lg.output_tokens + _lg.thinking_tokens) / 1e6 * 2.50
+_lg['tokens'] = _lg.prompt_tokens + _lg.output_tokens + _lg.thinking_tokens
+_jt = _lg[_lg.part.str.startswith('joint')]; _dt = _lg[_lg.part.str.startswith('ded')]
+OUT5['R5_dedicated_main_cost'] = pd.DataFrame([{'joint_usd': _jt.cost.sum(), 'dedicated_usd': _dt.cost.sum(), 'joint_tokens': _jt.tokens.sum(), 'dedicated_tokens': _dt.tokens.sum(),
+                                                'cost_ratio': _dt.cost.sum() / _jt.cost.sum(), 'token_ratio': _dt.tokens.sum() / _jt.tokens.sum(),
+                                                'problem_emotion_V_joint': cramer_pe(JM), 'problem_emotion_V_dedicated': cramer_pe(CM)}])
+# period chi-square of the LLM Negative share and preliminary-configuration off-schema problem mentions
+_c2, _p, _dof, _V = cramers_v(pd.crosstab(df.period, df.llm_neg))
+_pl = ORIG['probs']   # all 14,828 unique reviews of the preliminary run
+_all = [a for l in _pl for a in l]; _off = [a for a in _all if a not in PROBLEM_SCHEMA]
+OUT5['R5_misc'] = pd.DataFrame([{'period_chi2': _c2, 'period_dof': _dof, 'period_p': _p, 'period_CramerV': _V,
+                                 'prelim_problem_mentions': len(_all), 'prelim_offschema_mentions': len(_off), 'prelim_offschema_%': len(_off) / len(_all) * 100}])
+for _k, _v in OUT5.items(): TABLES[_k] = _v.round(6)
+for _k in ['R5_joint_vs_dedicated_main', 'R5_dedicated_main_cost', 'R5_threeclass_vs_annotators', 'R5_threeclass_poststrat', 'R5_recent_false_negative_fisher', 'R5_llm_negative_within_star_band',
+           'R5_llm_minus_star_by_period', 'R5_temporal_logit_stars', 'R5_temporal_stars_by_site', 'R5_kappa_tiers', 'R5_score_unweighted', 'R5_trip_type_wilson']:
+    print('==', _k); print(OUT5[_k].round(3).to_string(index=False))
+
 
 # %% [markdown]
 # ## 12. Save everything
